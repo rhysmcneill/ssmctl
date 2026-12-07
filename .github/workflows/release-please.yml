@@ -120,7 +120,7 @@ jobs:
           path: bin/
 
       - name: Upload release artifacts
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v2.6.1
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v2.6.1
         with:
           tag_name: ${{ steps.version.outputs.TAG }}
           fail_on_unmatched_files: true

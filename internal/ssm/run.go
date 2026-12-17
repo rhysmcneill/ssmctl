@@ -37,7 +37,15 @@ type Result struct {
 	Stdout   string
 	Stderr   string
 	ExitCode int
+	// Truncated reports whether Stdout or Stderr hit SSM's inline content
+	// limit and may be missing data beyond maxInlineOutputChars.
+	Truncated bool
 }
+
+// maxInlineOutputChars is the number of characters SSM returns per stream
+// (StandardOutputContent/StandardErrorContent) in GetCommandInvocation before
+// truncating. Output at or beyond this length should be treated as cut off.
+const maxInlineOutputChars = 24000
 
 // Statuses SSM can report that the SDK enum does not define.
 const (
@@ -211,6 +219,7 @@ func runCommandWithDocument(ctx context.Context, client RunAPI, instanceID, docu
 					Stderr:   aws.ToString(inv.StandardErrorContent),
 					ExitCode: int(inv.ResponseCode),
 				}
+				res.Truncated = len(res.Stdout) >= maxInlineOutputChars || len(res.Stderr) >= maxInlineOutputChars
 				if isStatusFailure(inv.Status, inv.ResponseCode) {
 					return nil, &StatusError{
 						InstanceID: instanceID,

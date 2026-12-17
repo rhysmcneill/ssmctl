@@ -115,6 +115,72 @@ func TestRunCmd_Filter_PrefixesOutputPerInstance(t *testing.T) {
 	}
 }
 
+func TestRunCmd_Filter_TruncatedOutputWarnsPerInstance(t *testing.T) {
+	ssmlib.SetPollInterval(10 * time.Millisecond)
+	t.Cleanup(func() { ssmlib.SetPollInterval(2 * time.Second) })
+
+	longOutput := strings.Repeat("a", 24000)
+
+	listClient := singlePageListClient([]types.InstanceInformation{
+		{InstanceId: aws.String("i-1"), PlatformType: types.PlatformTypeLinux, PingStatus: types.PingStatusOnline},
+	})
+	ec2Client := &mockEC2CmdClient{
+		fn: func(_ context.Context, _ *awsec2.DescribeInstancesInput, _ ...func(*awsec2.Options)) (*awsec2.DescribeInstancesOutput, error) {
+			instances := []ec2types.Instance{
+				{InstanceId: aws.String("i-1"), Tags: []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("api-1")}}},
+			}
+			return &awsec2.DescribeInstancesOutput{Reservations: []ec2types.Reservation{{Instances: instances}}}, nil
+		},
+	}
+	ssmClient := &mockSSMCmdClient{
+		sendCommandFn: func(_ context.Context, in *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {
+			return &awsssm.SendCommandOutput{Command: &types.Command{CommandId: aws.String("cmd-" + in.InstanceIds[0])}}, nil
+		},
+		getCommandInvocationFn: func(_ context.Context, _ *awsssm.GetCommandInvocationInput, _ ...func(*awsssm.Options)) (*awsssm.GetCommandInvocationOutput, error) {
+			return &awsssm.GetCommandInvocationOutput{
+				Status:                types.CommandInvocationStatusSuccess,
+				StandardOutputContent: aws.String(longOutput),
+				ResponseCode:          0,
+			}, nil
+		},
+	}
+
+	a := &app.App{
+		Config:     &config.Config{Output: "text", Timeout: 30 * time.Second},
+		SSMClient:  ssmClient,
+		ListClient: listClient,
+		EC2Client:  ec2Client,
+		Printer:    &output.Printer{Format: "text"},
+	}
+
+	_, stderr, err := executeRunCmdCapture(a, []string{"run", "--filter", "api", "--", "seq", "1", "20000"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(stderr, "[api-1]") || !strings.Contains(stderr, "truncated") {
+		t.Errorf("stderr = %q, want a per-instance truncation warning", stderr)
+	}
+
+	a2 := &app.App{
+		Config:     &config.Config{Output: "json", Timeout: 30 * time.Second},
+		SSMClient:  ssmClient,
+		ListClient: listClient,
+		EC2Client:  ec2Client,
+		Printer:    &output.Printer{Format: "json"},
+	}
+	stdout, _, err := executeRunCmdCapture(a2, []string{"run", "--filter", "api", "--", "seq", "1", "20000"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var got []multiRunOutput
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("output is not a JSON array: %v\nraw: %s", err, stdout)
+	}
+	if len(got) != 1 || !got[0].Truncated {
+		t.Errorf("got = %+v, want one truncated result", got)
+	}
+}
+
 func TestRunCmd_Filter_AnyFailureReturnsExitCodeError(t *testing.T) {
 	a := fleetApp(t, "text", map[string]int32{"i-2": 3})
 

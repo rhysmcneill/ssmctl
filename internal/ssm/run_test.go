@@ -68,6 +68,36 @@ func TestRunCommand_Success(t *testing.T) {
 	if result.ExitCode != 0 {
 		t.Errorf("ExitCode = %d, want 0", result.ExitCode)
 	}
+	if result.Truncated {
+		t.Errorf("Truncated = true, want false")
+	}
+}
+
+func TestRunCommand_TruncatedOutput(t *testing.T) {
+	pollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { pollInterval = 2 * time.Second })
+
+	longOutput := strings.Repeat("a", maxInlineOutputChars)
+
+	client := &mockSSMRunClient{
+		sendCommandFn: successSendCommand(),
+		getCommandInvocationFn: func(_ context.Context, _ *ssm.GetCommandInvocationInput, _ ...func(*ssm.Options)) (*ssm.GetCommandInvocationOutput, error) {
+			return &ssm.GetCommandInvocationOutput{
+				Status:                types.CommandInvocationStatusSuccess,
+				StandardOutputContent: aws.String(longOutput),
+				StandardErrorContent:  aws.String(""),
+				ResponseCode:          0,
+			}, nil
+		},
+	}
+
+	result, err := RunCommand(context.Background(), client, "i-123", []string{"seq 1 20000"}, 30*time.Second)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.Truncated {
+		t.Errorf("Truncated = false, want true for output of length %d", len(longOutput))
+	}
 }
 
 func TestRunCommand_NonZeroExitCode(t *testing.T) {

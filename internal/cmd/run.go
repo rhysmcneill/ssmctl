@@ -14,10 +14,17 @@ import (
 )
 
 type runOutput struct {
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	ExitCode int    `json:"exitCode"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	ExitCode  int    `json:"exitCode"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
+
+// truncationWarning is printed to stderr whenever a command's output hit
+// SSM's inline content limit, so a 0 exit code is never mistaken for
+// complete output (see https://github.com/rhysmcneill/ssmctl/issues/228).
+const truncationWarning = "warning: output truncated at SSM's ~24,000 character inline limit; " +
+	"redirect the command's output to a file and download it with \"ssmctl cp --via s3://bucket/prefix\" for the full output"
 
 // multiRunOutput is one element of the JSON array printed when run targets
 // multiple instances via --filter or --platform.
@@ -112,9 +119,10 @@ fails, and --output json prints an array of per-instance results.`,
 
 			if a.Config.Output == "json" {
 				if err := a.Printer.Print(runOutput{
-					Stdout:   result.Stdout,
-					Stderr:   result.Stderr,
-					ExitCode: result.ExitCode,
+					Stdout:    result.Stdout,
+					Stderr:    result.Stderr,
+					ExitCode:  result.ExitCode,
+					Truncated: result.Truncated,
 				}); err != nil {
 					return fmt.Errorf("write output: %w", err)
 				}
@@ -128,6 +136,11 @@ fails, and --output json prints an array of per-instance results.`,
 					if _, err := fmt.Fprint(cmd.ErrOrStderr(), result.Stderr); err != nil {
 						return fmt.Errorf("write stderr: %w", err)
 					}
+				}
+			}
+			if result.Truncated {
+				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), truncationWarning); err != nil {
+					return fmt.Errorf("write stderr: %w", err)
 				}
 			}
 			if result.ExitCode != 0 {
@@ -231,7 +244,12 @@ func toMultiRunOutput(results []ssmlib.TargetResult) []multiRunOutput {
 		if r.Err != nil {
 			item.Error = r.Err.Error()
 		} else {
-			item.runOutput = runOutput{Stdout: r.Result.Stdout, Stderr: r.Result.Stderr, ExitCode: r.Result.ExitCode}
+			item.runOutput = runOutput{
+				Stdout:    r.Result.Stdout,
+				Stderr:    r.Result.Stderr,
+				ExitCode:  r.Result.ExitCode,
+				Truncated: r.Result.Truncated,
+			}
 		}
 		out = append(out, item)
 	}
@@ -250,6 +268,9 @@ func printPrefixedResult(stdout, stderr io.Writer, r ssmlib.TargetResult) error 
 		return fmt.Errorf("write stdout: %w", err)
 	}
 	errText := prefixLines(label, r.Result.Stderr)
+	if r.Result.Truncated {
+		errText += fmt.Sprintf("[%s] %s\n", label, truncationWarning)
+	}
 	if r.Result.ExitCode != 0 {
 		errText += fmt.Sprintf("[%s] command exited with code %d\n", label, r.Result.ExitCode)
 	}

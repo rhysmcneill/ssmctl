@@ -236,6 +236,115 @@ func TestRunCmd_JSONOutput_NonZeroExitCode(t *testing.T) {
 	}
 }
 
+func TestRunCmd_JSONOutput_TruncatedField(t *testing.T) {
+	longOutput := strings.Repeat("a", 24000)
+	client := &mockSSMCmdClient{
+		sendCommandFn: func(_ context.Context, _ *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {
+			return &awsssm.SendCommandOutput{
+				Command: &types.Command{CommandId: aws.String("cmd-truncated")},
+			}, nil
+		},
+		getCommandInvocationFn: func(_ context.Context, _ *awsssm.GetCommandInvocationInput, _ ...func(*awsssm.Options)) (*awsssm.GetCommandInvocationOutput, error) {
+			return &awsssm.GetCommandInvocationOutput{
+				Status:                types.CommandInvocationStatusSuccess,
+				StandardOutputContent: aws.String(longOutput),
+				ResponseCode:          0,
+			}, nil
+		},
+	}
+
+	a := &app.App{
+		Config:    &config.Config{Output: "json", Timeout: 30 * time.Second},
+		SSMClient: client,
+		Printer:   &output.Printer{Format: "json"},
+	}
+
+	var buf bytes.Buffer
+	err := executeRunCmdWithOutput(context.Background(), a, []string{"run", "i-123", "--", "seq", "1", "20000"}, &buf)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var got runOutput
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("output is not valid JSON: %v\nraw: %s", err, buf.String())
+	}
+	if !got.Truncated {
+		t.Errorf("truncated = false, want true")
+	}
+}
+
+func TestRunCmd_TextOutput_TruncatedWarnsOnStderr(t *testing.T) {
+	longOutput := strings.Repeat("a", 24000)
+	client := &mockSSMCmdClient{
+		sendCommandFn: func(_ context.Context, _ *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {
+			return &awsssm.SendCommandOutput{
+				Command: &types.Command{CommandId: aws.String("cmd-truncated-text")},
+			}, nil
+		},
+		getCommandInvocationFn: func(_ context.Context, _ *awsssm.GetCommandInvocationInput, _ ...func(*awsssm.Options)) (*awsssm.GetCommandInvocationOutput, error) {
+			return &awsssm.GetCommandInvocationOutput{
+				Status:                types.CommandInvocationStatusSuccess,
+				StandardOutputContent: aws.String(longOutput),
+				ResponseCode:          0,
+			}, nil
+		},
+	}
+
+	a := &app.App{
+		Config:    &config.Config{Timeout: 30 * time.Second},
+		SSMClient: client,
+	}
+
+	var errBuf bytes.Buffer
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(runCmd())
+	root.SetArgs([]string{"run", "i-123", "--", "seq", "1", "20000"})
+	root.SetErr(&errBuf)
+	if err := root.ExecuteContext(context.WithValue(context.Background(), app.ContextKey{}, a)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !strings.Contains(errBuf.String(), "truncated") {
+		t.Errorf("stderr = %q, want a truncation warning", errBuf.String())
+	}
+}
+
+func TestRunCmd_TruncationWarningWriteErrorIsReturned(t *testing.T) {
+	longOutput := strings.Repeat("a", 24000)
+	client := &mockSSMCmdClient{
+		sendCommandFn: func(_ context.Context, _ *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {
+			return &awsssm.SendCommandOutput{
+				Command: &types.Command{CommandId: aws.String("cmd-truncated-write-err")},
+			}, nil
+		},
+		getCommandInvocationFn: func(_ context.Context, _ *awsssm.GetCommandInvocationInput, _ ...func(*awsssm.Options)) (*awsssm.GetCommandInvocationOutput, error) {
+			return &awsssm.GetCommandInvocationOutput{
+				Status:                types.CommandInvocationStatusSuccess,
+				StandardOutputContent: aws.String(longOutput),
+				StandardErrorContent:  aws.String(""),
+				ResponseCode:          0,
+			}, nil
+		},
+	}
+
+	a := &app.App{
+		Config:    &config.Config{Timeout: 30 * time.Second},
+		SSMClient: client,
+	}
+
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(runCmd())
+	root.SetArgs([]string{"run", "i-123", "--", "seq", "1", "20000"})
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(errWriter{})
+	err := root.ExecuteContext(context.WithValue(context.Background(), app.ContextKey{}, a))
+
+	if err == nil || !strings.Contains(err.Error(), "write stderr") {
+		t.Fatalf("err = %v, want write stderr error", err)
+	}
+}
+
 func TestRunCmd_DebugFlagDoesNotBreakExecution(t *testing.T) {
 	client := &mockSSMCmdClient{
 		sendCommandFn: func(_ context.Context, _ *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {

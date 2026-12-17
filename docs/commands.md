@@ -144,6 +144,10 @@ The `--` separator is required. Stdout and stderr are streamed to your terminal.
 
 `run` uses `AWS-RunShellScript` for Linux/macOS targets and `AWS-RunPowerShellScript` for Windows targets.
 
+### Output truncation
+
+SSM returns at most ~24,000 characters per stream (stdout/stderr). If a command's output hits that limit, `ssmctl` prints a `warning: output truncated ...` notice to stderr and sets `"truncated": true` in `--output json`. To get the full output, redirect it to a file on the instance and download it with `ssmctl cp --via s3://bucket/prefix`, which stages the transfer through S3 and isn't subject to this limit.
+
 ### Running across multiple instances
 
 Use `--filter`, `--platform` and/or `--tag` instead of `<target>` to run the command on every matching instance. Matching works the same way as [`ssmctl list`](#ssmctl-list). Instances that are not `Online` in SSM are skipped, and a notice is printed to stderr.

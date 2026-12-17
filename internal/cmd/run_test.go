@@ -310,6 +310,41 @@ func TestRunCmd_TextOutput_TruncatedWarnsOnStderr(t *testing.T) {
 	}
 }
 
+func TestRunCmd_TruncationWarningWriteErrorIsReturned(t *testing.T) {
+	longOutput := strings.Repeat("a", 24000)
+	client := &mockSSMCmdClient{
+		sendCommandFn: func(_ context.Context, _ *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {
+			return &awsssm.SendCommandOutput{
+				Command: &types.Command{CommandId: aws.String("cmd-truncated-write-err")},
+			}, nil
+		},
+		getCommandInvocationFn: func(_ context.Context, _ *awsssm.GetCommandInvocationInput, _ ...func(*awsssm.Options)) (*awsssm.GetCommandInvocationOutput, error) {
+			return &awsssm.GetCommandInvocationOutput{
+				Status:                types.CommandInvocationStatusSuccess,
+				StandardOutputContent: aws.String(longOutput),
+				StandardErrorContent:  aws.String(""),
+				ResponseCode:          0,
+			}, nil
+		},
+	}
+
+	a := &app.App{
+		Config:    &config.Config{Timeout: 30 * time.Second},
+		SSMClient: client,
+	}
+
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(runCmd())
+	root.SetArgs([]string{"run", "i-123", "--", "seq", "1", "20000"})
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(errWriter{})
+	err := root.ExecuteContext(context.WithValue(context.Background(), app.ContextKey{}, a))
+
+	if err == nil || !strings.Contains(err.Error(), "write stderr") {
+		t.Fatalf("err = %v, want write stderr error", err)
+	}
+}
+
 func TestRunCmd_DebugFlagDoesNotBreakExecution(t *testing.T) {
 	client := &mockSSMCmdClient{
 		sendCommandFn: func(_ context.Context, _ *awsssm.SendCommandInput, _ ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {

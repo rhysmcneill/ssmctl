@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.1](https://github.com/rhysmcneill/ssmctl/compare/v2.5.0...v2.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **run:** warn on truncated output and report it in JSON ([#317](https://github.com/rhysmcneill/ssmctl/issues/317)) ([222deb2](https://github.com/rhysmcneill/ssmctl/commit/222deb26d6c0432043ce1c5307dbc0bc82c08904))
+
 ## [2.5.0](https://github.com/rhysmcneill/ssmctl/compare/v2.4.1...v2.5.0) (2026-11-05)
 
 

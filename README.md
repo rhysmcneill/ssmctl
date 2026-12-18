@@ -54,7 +54,7 @@ ssmctl connect web-1
 ssmctl forward web-1 --local 5432 --remote rds.internal:5432
 ```
 
-Same AWS APIs, same security model but dramatically better user experience.
+Same AWS APIs, same security model but a drastically better user experience.
 
 ---
 

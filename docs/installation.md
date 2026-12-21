@@ -119,6 +119,11 @@ Use `GOARCH=arm64` for Linux on ARM64. The `file` output should include
 Use `make build` rather than a plain `go build`, so the version, commit and
 build date flags set by the `Makefile` are still embedded in the binary.
 
+The version comes from `git describe --tags`, so if you cloned with `--depth 1`
+(no tags or history), run `git fetch --unshallow --tags` first or the binary
+will report only a commit hash. You can also pin it explicitly, for example
+`VERSION=v2.5.1 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build`.
+
 ---
 
 ## Session Manager plugin

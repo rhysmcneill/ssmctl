@@ -40,6 +40,14 @@ type runOptions struct {
 	platform    string
 	tags        []string
 	concurrency int
+	dryRun      bool
+}
+
+// dryRunOutput is printed by --dry-run instead of executing the command.
+type dryRunOutput struct {
+	DryRun    bool                  `json:"dryRun"`
+	Command   string                `json:"command"`
+	Instances []ssmlib.InstanceInfo `json:"instances"`
 }
 
 // ExitCodeError is returned by RunE when a remote command exits with a
@@ -79,7 +87,12 @@ name, or ID when it has no Name tag:
   ssmctl run --tag env=prod --tag role=api -- uptime
 
 When targeting multiple instances the command exits non-zero if any instance
-fails, and --output json prints an array of per-instance results.`,
+fails, and --output json prints an array of per-instance results.
+
+Use --dry-run with --filter/--platform/--tag to preview which instances would
+be targeted without running the command:
+
+  ssmctl run --tag env=prod --dry-run -- systemctl restart nginx`,
 		Args:               cobra.MinimumNArgs(1),
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -95,6 +108,10 @@ fails, and --output json prints an array of per-instance results.`,
 					return fmt.Errorf("<target> cannot be combined with --filter, --platform or --tag")
 				}
 				return runOnMatchingInstances(cmd, a, opts, args[dashAt:])
+			}
+
+			if opts.dryRun {
+				return fmt.Errorf("--dry-run requires --filter, --platform, or --tag")
 			}
 
 			if dashAt == 0 {
@@ -156,6 +173,7 @@ fails, and --output json prints an array of per-instance results.`,
 	f.StringVar(&opts.platform, "platform", "", "Run on all online instances of this platform: linux or windows")
 	f.StringArrayVar(&opts.tags, "tag", nil, "Run on all online instances with this EC2 tag, key=value or key for any value (repeatable, ANDed)")
 	f.IntVar(&opts.concurrency, "concurrency", 0, "Maximum number of instances to run on in parallel with --filter/--platform/--tag (0 = unlimited)")
+	f.BoolVar(&opts.dryRun, "dry-run", false, "Preview which instances would be targeted, without running the command")
 
 	return cmd
 }
@@ -200,6 +218,10 @@ func runOnMatchingInstances(cmd *cobra.Command, a *app.App, opts *runOptions, co
 
 	jsonOutput := a.Config.Output == "json"
 
+	if opts.dryRun {
+		return printDryRun(cmd, a, online, strings.Join(commandArgs, " "), jsonOutput)
+	}
+
 	var onDone func(ssmlib.TargetResult)
 	var writeErr error
 	if !jsonOutput {
@@ -233,6 +255,23 @@ func runOnMatchingInstances(cmd *cobra.Command, a *app.App, opts *runOptions, co
 			ExitCode: 1,
 			Message:  fmt.Sprintf("command failed on %d of %d instances", failed, len(results)),
 		}
+	}
+	return nil
+}
+
+func printDryRun(cmd *cobra.Command, a *app.App, instances []ssmlib.InstanceInfo, command string, jsonOutput bool) error {
+	if jsonOutput {
+		if err := a.Printer.Print(dryRunOutput{DryRun: true, Command: command, Instances: instances}); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+		return nil
+	}
+
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Dry run: would run %q on %d instance(s):\n\n", command, len(instances)); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	if err := printTable(cmd.OutOrStdout(), instances); err != nil {
+		return err
 	}
 	return nil
 }

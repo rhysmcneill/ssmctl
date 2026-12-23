@@ -587,6 +587,130 @@ func TestRunCmd_Timeout_SingleTarget(t *testing.T) {
 	}
 }
 
+// panicOnSendSSM returns an SSM client that fails the test if SendCommand is
+// ever invoked — used to assert --dry-run never executes anything.
+func panicOnSendSSM(t *testing.T) ssmlib.ClientAPI {
+	t.Helper()
+	return &mockSSMCmdClient{
+		sendCommandFn: func(context.Context, *awsssm.SendCommandInput, ...func(*awsssm.Options)) (*awsssm.SendCommandOutput, error) {
+			t.Fatal("SendCommand should not be called in --dry-run mode")
+			return nil, nil
+		},
+	}
+}
+
+func TestRunCmd_DryRun_TextOutput_DoesNotExecute(t *testing.T) {
+	a := fleetApp(t, "text", nil)
+	a.SSMClient = panicOnSendSSM(t)
+
+	stdout, _, err := executeRunCmdCapture(a, []string{"run", "--filter", "api", "--dry-run", "--", "rm", "-rf", "/"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(stdout, `Dry run: would run "rm -rf /" on 2 instance(s):`) {
+		t.Errorf("stdout = %q, want dry-run summary", stdout)
+	}
+	if !strings.Contains(stdout, "api-1") || !strings.Contains(stdout, "api-2") {
+		t.Errorf("stdout = %q, want matched instances listed", stdout)
+	}
+	if strings.Contains(stdout, "db-1") {
+		t.Errorf("stdout = %q, must not include non-matching instance", stdout)
+	}
+}
+
+func TestRunCmd_DryRun_JSONOutput_DoesNotExecute(t *testing.T) {
+	a := fleetApp(t, "json", nil)
+	a.SSMClient = panicOnSendSSM(t)
+
+	stdout, _, err := executeRunCmdCapture(a, []string{"run", "--filter", "api", "--dry-run", "--", "uptime"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var got dryRunOutput
+	if jerr := json.Unmarshal([]byte(stdout), &got); jerr != nil {
+		t.Fatalf("output is not valid JSON: %v\nraw: %s", jerr, stdout)
+	}
+	if !got.DryRun {
+		t.Error("expected dryRun=true")
+	}
+	if got.Command != "uptime" {
+		t.Errorf("command = %q, want %q", got.Command, "uptime")
+	}
+	if len(got.Instances) != 2 {
+		t.Fatalf("got %d instances, want 2", len(got.Instances))
+	}
+}
+
+func TestRunCmd_DryRun_RequiresFleetTargeting(t *testing.T) {
+	a := fleetApp(t, "text", nil)
+	a.SSMClient = panicOnSendSSM(t)
+
+	_, _, err := executeRunCmdCapture(a, []string{"run", "i-1", "--dry-run", "--", "uptime"})
+	if err == nil || !strings.Contains(err.Error(), "--dry-run requires --filter, --platform, or --tag") {
+		t.Fatalf("err = %v, want --dry-run requires ... error", err)
+	}
+}
+
+// writeOnce succeeds for its first Write call and fails every call after —
+// used to reach a later write-failure branch that an always-failing writer
+// would short-circuit past.
+type writeOnce struct{ n int }
+
+func (w *writeOnce) Write(p []byte) (int, error) {
+	w.n++
+	if w.n == 1 {
+		return len(p), nil
+	}
+	return 0, errors.New("write error")
+}
+
+func TestPrintDryRun_TableWriteErrorIsReturned(t *testing.T) {
+	cmd := &cobra.Command{Use: "test"}
+	out := &writeOnce{}
+	cmd.SetOut(out)
+
+	a := &app.App{Printer: &output.Printer{Format: "text"}}
+	instances := []ssmlib.InstanceInfo{{InstanceID: "i-1", Name: "api-1"}}
+
+	err := printDryRun(cmd, a, instances, "uptime", false)
+	if err == nil {
+		t.Fatal("expected error when the instance table fails to write, got nil")
+	}
+}
+
+func TestRunCmd_DryRun_TextWriteErrorIsReturned(t *testing.T) {
+	a := fleetApp(t, "text", nil)
+	a.SSMClient = panicOnSendSSM(t)
+
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(runCmd())
+	root.SetArgs([]string{"run", "--filter", "api", "--dry-run", "--", "uptime"})
+	root.SetOut(errWriter{})
+	root.SetErr(&bytes.Buffer{})
+	err := root.ExecuteContext(context.WithValue(context.Background(), app.ContextKey{}, a))
+
+	if err == nil || !strings.Contains(err.Error(), "write output") {
+		t.Fatalf("err = %v, want write output error", err)
+	}
+}
+
+func TestRunCmd_DryRun_JSONWriteErrorIsReturned(t *testing.T) {
+	a := fleetApp(t, "json", nil)
+	a.SSMClient = panicOnSendSSM(t)
+	a.Printer.Out = errWriter{}
+
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(runCmd())
+	root.SetArgs([]string{"run", "--filter", "api", "--dry-run", "--", "uptime"})
+	root.SetErr(&bytes.Buffer{})
+	err := root.ExecuteContext(context.WithValue(context.Background(), app.ContextKey{}, a))
+
+	if err == nil || !strings.Contains(err.Error(), "write output") {
+		t.Fatalf("err = %v, want write output error", err)
+	}
+}
+
 func TestRunCmd_Timeout_MultiInstanceJSONError(t *testing.T) {
 	a := fleetApp(t, "json", nil)
 	hangingSSM(a)

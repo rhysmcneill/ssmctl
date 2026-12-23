@@ -59,6 +59,19 @@ func executeParamCmd(ctx context.Context, a *app.App, args []string, buf *bytes.
 	return root.ExecuteContext(context.WithValue(ctx, app.ContextKey{}, a)) //nolint:wrapcheck
 }
 
+func executeParamCmdWithStdin(ctx context.Context, a *app.App, args []string, stdin string, buf *bytes.Buffer) error {
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(paramCmd())
+	root.SetArgs(args)
+	root.SetOut(buf)
+	root.SetErr(buf)
+	root.SetIn(strings.NewReader(stdin))
+	if a.Printer != nil {
+		a.Printer.Out = buf
+	}
+	return root.ExecuteContext(context.WithValue(ctx, app.ContextKey{}, a)) //nolint:wrapcheck
+}
+
 func newParamApp(outputFmt string, client ssmlib.ParamAPI) *app.App {
 	return &app.App{
 		Config:      &config.Config{Output: outputFmt, Timeout: 30 * time.Second},
@@ -272,7 +285,7 @@ func TestParamPutCmd_TextOutput(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/DB_PASSWORD", "newvalue", "--overwrite"}, &buf); err != nil {
+	if err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/DB_PASSWORD", "newvalue", "--overwrite", "--yes"}, &buf); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -361,7 +374,7 @@ func TestParamDeleteCmd_TextOutput(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD"}, &buf); err != nil {
+	if err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD", "--yes"}, &buf); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -379,7 +392,7 @@ func TestParamDeleteCmd_JSONOutput(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := executeParamCmd(context.Background(), newParamApp("json", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD"}, &buf); err != nil {
+	if err := executeParamCmd(context.Background(), newParamApp("json", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD", "--yes"}, &buf); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -403,7 +416,7 @@ func TestParamDeleteCmd_APIError(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "delete", "/missing"}, &buf)
+	err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "delete", "/missing", "--yes"}, &buf)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -449,7 +462,7 @@ func TestParamDeleteCmd_WriteError(t *testing.T) {
 		},
 	}
 
-	err := executeParamCmdWithWriter(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/PARAM"}, errWriter{})
+	err := executeParamCmdWithWriter(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/PARAM", "--yes"}, errWriter{})
 	if err == nil {
 		t.Fatal("expected write error, got nil")
 	}
@@ -470,6 +483,122 @@ func TestPrintParamTable_Empty(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "NAME") {
 		t.Errorf("expected header line, got: %s", buf.String())
+	}
+}
+
+// ── confirmation prompts ──────────────────────────────────────────────────────
+
+func TestParamDeleteCmd_PromptDeclined_DoesNotDelete(t *testing.T) {
+	var called bool
+	client := &mockParamCmdClient{
+		deleteParameter: func(_ context.Context, _ *awsssm.DeleteParameterInput, _ ...func(*awsssm.Options)) (*awsssm.DeleteParameterOutput, error) {
+			called = true
+			return &awsssm.DeleteParameterOutput{}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmdWithStdin(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD"}, "n\n", &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if called {
+		t.Error("DeleteParameter was called despite declined confirmation")
+	}
+	if !strings.Contains(buf.String(), "Aborted") {
+		t.Errorf("expected abort message, got: %s", buf.String())
+	}
+}
+
+func TestParamDeleteCmd_PromptConfirmed_Deletes(t *testing.T) {
+	var called bool
+	client := &mockParamCmdClient{
+		deleteParameter: func(_ context.Context, _ *awsssm.DeleteParameterInput, _ ...func(*awsssm.Options)) (*awsssm.DeleteParameterOutput, error) {
+			called = true
+			return &awsssm.DeleteParameterOutput{}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmdWithStdin(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD"}, "y\n", &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !called {
+		t.Error("expected DeleteParameter to be called after confirmation")
+	}
+}
+
+func TestParamDeleteCmd_YesFlag_SkipsPrompt(t *testing.T) {
+	var called bool
+	client := &mockParamCmdClient{
+		deleteParameter: func(_ context.Context, _ *awsssm.DeleteParameterInput, _ ...func(*awsssm.Options)) (*awsssm.DeleteParameterOutput, error) {
+			called = true
+			return &awsssm.DeleteParameterOutput{}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmdWithStdin(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD", "--yes"}, "", &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !called {
+		t.Error("expected DeleteParameter to be called when --yes is set")
+	}
+}
+
+func TestParamPutCmd_OverwritePromptDeclined_DoesNotPut(t *testing.T) {
+	var called bool
+	client := &mockParamCmdClient{
+		putParameter: func(_ context.Context, _ *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {
+			called = true
+			return &awsssm.PutParameterOutput{Version: 1}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmdWithStdin(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/DB_PASSWORD", "v", "--overwrite"}, "n\n", &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if called {
+		t.Error("PutParameter was called despite declined confirmation")
+	}
+	if !strings.Contains(buf.String(), "Aborted") {
+		t.Errorf("expected abort message, got: %s", buf.String())
+	}
+}
+
+func TestParamPutCmd_OverwriteYesFlag_SkipsPrompt(t *testing.T) {
+	var called bool
+	client := &mockParamCmdClient{
+		putParameter: func(_ context.Context, _ *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {
+			called = true
+			return &awsssm.PutParameterOutput{Version: 1}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmdWithStdin(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/DB_PASSWORD", "v", "--overwrite", "--yes"}, "", &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !called {
+		t.Error("expected PutParameter to be called when --yes is set")
+	}
+}
+
+func TestParamPutCmd_NoOverwrite_NoPrompt(t *testing.T) {
+	var called bool
+	client := &mockParamCmdClient{
+		putParameter: func(_ context.Context, _ *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {
+			called = true
+			return &awsssm.PutParameterOutput{Version: 1}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmdWithStdin(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/NEW", "v"}, "", &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !called {
+		t.Error("expected PutParameter to be called without --overwrite (no prompt needed)")
 	}
 }
 

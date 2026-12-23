@@ -114,6 +114,7 @@ func printParamTable(out io.Writer, params []ssmlib.Parameter) error {
 type paramPutOptions struct {
 	paramType string
 	overwrite bool
+	yes       bool
 }
 
 func paramPutCmd() *cobra.Command {
@@ -129,7 +130,10 @@ the value with the account's default KMS key.
 
 To update an existing parameter you must pass --overwrite:
 
-  ssmctl param put /myapp/prod/DB_PASSWORD "newvalue" --overwrite`,
+  ssmctl param put /myapp/prod/DB_PASSWORD "newvalue" --overwrite
+
+Overwriting an existing parameter prompts for confirmation; pass --yes to
+skip the prompt (e.g. in scripts or CI).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := cmd.Context().Value(app.ContextKey{}).(*app.App)
@@ -138,6 +142,17 @@ To update an existing parameter you must pass --overwrite:
 			case "String", "StringList", "SecureString":
 			default:
 				return fmt.Errorf("invalid --type %q: must be String, StringList, or SecureString", opts.paramType)
+			}
+
+			if opts.overwrite && !opts.yes {
+				confirmed, err := confirmAction(cmd, fmt.Sprintf("Overwrite existing parameter %s?", args[0]))
+				if err != nil {
+					return err
+				}
+				if !confirmed {
+					_, err := fmt.Fprintln(cmd.OutOrStdout(), "Aborted.")
+					return err //nolint:wrapcheck
+				}
 			}
 
 			result, err := ssmlib.PutParameter(cmd.Context(), a.ParamClient, args[0], args[1], opts.paramType, opts.overwrite)
@@ -158,6 +173,7 @@ To update an existing parameter you must pass --overwrite:
 
 	cmd.Flags().StringVar(&opts.paramType, "type", "String", "Parameter type: String, StringList, or SecureString")
 	cmd.Flags().BoolVar(&opts.overwrite, "overwrite", false, "Overwrite the parameter if it already exists")
+	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip the overwrite confirmation prompt")
 
 	return cmd
 }
@@ -170,13 +186,29 @@ type paramDeleteResult struct {
 }
 
 func paramDeleteCmd() *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+
+	cmd := &cobra.Command{
 		Use:   "delete <name>",
 		Short: "Delete a parameter",
-		Long:  `Permanently delete an SSM parameter by its full name.`,
-		Args:  cobra.ExactArgs(1),
+		Long: `Permanently delete an SSM parameter by its full name.
+
+This prompts for confirmation before deleting; pass --yes to skip the
+prompt (e.g. in scripts or CI).`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := cmd.Context().Value(app.ContextKey{}).(*app.App)
+
+			if !yes {
+				confirmed, err := confirmAction(cmd, fmt.Sprintf("Delete parameter %s? This cannot be undone.", args[0]))
+				if err != nil {
+					return err
+				}
+				if !confirmed {
+					_, err := fmt.Fprintln(cmd.OutOrStdout(), "Aborted.")
+					return err //nolint:wrapcheck
+				}
+			}
 
 			if err := ssmlib.DeleteParameter(cmd.Context(), a.ParamClient, args[0]); err != nil {
 				return fmt.Errorf("delete parameter: %w", err)
@@ -192,4 +224,8 @@ func paramDeleteCmd() *cobra.Command {
 			return nil
 		},
 	}
+
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the delete confirmation prompt")
+
+	return cmd
 }

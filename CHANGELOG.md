@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.6.0](https://github.com/rhysmcneill/ssmctl/compare/v2.5.1...v2.6.0) (2026-12-23)
+
+
+### Features
+
+* **cp:** add --dry-run to preview a transfer without copying ([#333](https://github.com/rhysmcneill/ssmctl/issues/333)) ([79ccf28](https://github.com/rhysmcneill/ssmctl/commit/79ccf28e0544009caa0e95a00661223df58a44ff))
+* dry-run for fleet-wide run, KMS key id for param put ([#332](https://github.com/rhysmcneill/ssmctl/issues/332)) ([e0fc891](https://github.com/rhysmcneill/ssmctl/commit/e0fc891ad5f39dd31a777647c44817e1bbdd523d))
+* **param:** prompt for confirmation before delete and overwrite ([#330](https://github.com/rhysmcneill/ssmctl/issues/330)) ([09237fe](https://github.com/rhysmcneill/ssmctl/commit/09237fe5cec6c634363e306da44a7d14aff8e0bc))
+
 ## [2.5.1](https://github.com/rhysmcneill/ssmctl/compare/v2.5.0...v2.5.1) (2026-12-17)
 
 

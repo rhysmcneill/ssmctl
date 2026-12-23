@@ -1,11 +1,18 @@
 package cmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
+
+// errWriter is defined in param_test.go and reused here.
+
+type errReader struct{}
+
+func (errReader) Read(_ []byte) (int, error) { return 0, errors.New("read error") }
 
 func newConfirmTestCmd(stdin string) (*cobra.Command, *strings.Builder) {
 	cmd := &cobra.Command{Use: "test"}
@@ -68,6 +75,25 @@ func TestConfirmAction_EOF_DeclinesByDefault(t *testing.T) {
 	}
 	if ok {
 		t.Error("expected confirmed=false on EOF")
+	}
+}
+
+func TestConfirmAction_WritePromptError(t *testing.T) {
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetErr(errWriter{})
+	cmd.SetIn(strings.NewReader("y\n"))
+
+	if _, err := confirmAction(cmd, "proceed?"); err == nil {
+		t.Fatal("expected error when writing the prompt fails, got nil")
+	}
+}
+
+func TestConfirmAction_ReadError(t *testing.T) {
+	cmd, _ := newConfirmTestCmd("")
+	cmd.SetIn(errReader{})
+
+	if _, err := confirmAction(cmd, "proceed?"); err == nil {
+		t.Fatal("expected error when reading confirmation fails, got nil")
 	}
 }
 

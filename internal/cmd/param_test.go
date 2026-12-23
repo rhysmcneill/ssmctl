@@ -72,6 +72,23 @@ func executeParamCmdWithStdin(ctx context.Context, a *app.App, args []string, st
 	return root.ExecuteContext(context.WithValue(ctx, app.ContextKey{}, a)) //nolint:wrapcheck
 }
 
+// executeParamCmdPromptErr runs the command with stdin set so a confirmation
+// prompt is reached, but with stderr wired to a writer that always errors —
+// used to exercise the confirmAction write-failure propagation path.
+func executeParamCmdPromptErr(ctx context.Context, a *app.App, args []string, stdin string) error {
+	root := &cobra.Command{Use: "ssmctl", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(paramCmd())
+	root.SetArgs(args)
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetErr(errWriter{})
+	root.SetIn(strings.NewReader(stdin))
+	if a.Printer != nil {
+		a.Printer.Out = &buf
+	}
+	return root.ExecuteContext(context.WithValue(ctx, app.ContextKey{}, a)) //nolint:wrapcheck
+}
+
 func newParamApp(outputFmt string, client ssmlib.ParamAPI) *app.App {
 	return &app.App{
 		Config:      &config.Config{Output: outputFmt, Timeout: 30 * time.Second},
@@ -581,6 +598,24 @@ func TestParamPutCmd_OverwriteYesFlag_SkipsPrompt(t *testing.T) {
 	}
 	if !called {
 		t.Error("expected PutParameter to be called when --yes is set")
+	}
+}
+
+func TestParamDeleteCmd_PromptWriteError_PropagatesError(t *testing.T) {
+	client := &mockParamCmdClient{}
+
+	err := executeParamCmdPromptErr(context.Background(), newParamApp("text", client), []string{"param", "delete", "/myapp/prod/DB_PASSWORD"}, "y\n")
+	if err == nil {
+		t.Fatal("expected error when the confirmation prompt fails to write, got nil")
+	}
+}
+
+func TestParamPutCmd_OverwritePromptWriteError_PropagatesError(t *testing.T) {
+	client := &mockParamCmdClient{}
+
+	err := executeParamCmdPromptErr(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/DB_PASSWORD", "v", "--overwrite"}, "y\n")
+	if err == nil {
+		t.Fatal("expected error when the confirmation prompt fails to write, got nil")
 	}
 }
 

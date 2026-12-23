@@ -97,13 +97,20 @@ func ListParameters(ctx context.Context, client ParamAPI, path string, recursive
 
 // PutParameter creates or updates an SSM parameter. If the parameter already exists and
 // overwrite is false, a friendly error is returned suggesting the caller use --overwrite.
-func PutParameter(ctx context.Context, client ParamAPI, name, value, paramType string, overwrite bool) (*PutParameterResult, error) {
-	resp, err := client.PutParameter(ctx, &awsssm.PutParameterInput{
+// kmsKeyID selects the KMS key used to encrypt a SecureString value; pass "" to use the
+// account's default key.
+func PutParameter(ctx context.Context, client ParamAPI, name, value, paramType, kmsKeyID string, overwrite bool) (*PutParameterResult, error) {
+	input := &awsssm.PutParameterInput{
 		Name:      aws.String(name),
 		Value:     aws.String(value),
 		Type:      types.ParameterType(paramType),
 		Overwrite: aws.Bool(overwrite),
-	})
+	}
+	if kmsKeyID != "" {
+		input.KeyId = aws.String(kmsKeyID)
+	}
+
+	resp, err := client.PutParameter(ctx, input)
 	if err != nil {
 		var alreadyExists *types.ParameterAlreadyExists
 		if errors.As(err, &alreadyExists) {

@@ -364,6 +364,34 @@ func TestParamPutCmd_InvalidType(t *testing.T) {
 	}
 }
 
+func TestParamPutCmd_KMSKeyID_PassedThrough(t *testing.T) {
+	var capturedKeyID string
+	client := &mockParamCmdClient{
+		putParameter: func(_ context.Context, in *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {
+			capturedKeyID = aws.ToString(in.KeyId)
+			return &awsssm.PutParameterOutput{Version: 1}, nil
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/DB_PASSWORD", "value", "--type", "SecureString", "--kms-key-id", "alias/myapp"}, &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if capturedKeyID != "alias/myapp" {
+		t.Errorf("KeyId = %q, want %q", capturedKeyID, "alias/myapp")
+	}
+}
+
+func TestParamPutCmd_KMSKeyID_RequiresSecureStringType(t *testing.T) {
+	client := &mockParamCmdClient{}
+
+	var buf bytes.Buffer
+	err := executeParamCmd(context.Background(), newParamApp("text", client), []string{"param", "put", "/myapp/prod/PARAM", "value", "--kms-key-id", "alias/myapp"}, &buf)
+	if err == nil || !strings.Contains(err.Error(), "--kms-key-id requires --type SecureString") {
+		t.Fatalf("err = %v, want --kms-key-id requires --type SecureString error", err)
+	}
+}
+
 func TestParamPutCmd_AlreadyExists_FriendlyError(t *testing.T) {
 	client := &mockParamCmdClient{
 		putParameter: func(_ context.Context, _ *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {

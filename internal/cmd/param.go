@@ -115,6 +115,7 @@ type paramPutOptions struct {
 	paramType string
 	overwrite bool
 	yes       bool
+	kmsKeyID  string
 }
 
 func paramPutCmd() *cobra.Command {
@@ -126,7 +127,10 @@ func paramPutCmd() *cobra.Command {
 		Long: `Create a new SSM parameter or update an existing one.
 
 The parameter type defaults to String. Use --type SecureString to encrypt
-the value with the account's default KMS key.
+the value with the account's default KMS key, or pass --kms-key-id to use a
+customer-managed key instead:
+
+  ssmctl param put /myapp/prod/DB_PASSWORD "newvalue" --type SecureString --kms-key-id alias/myapp
 
 To update an existing parameter you must pass --overwrite:
 
@@ -144,6 +148,10 @@ skip the prompt (e.g. in scripts or CI).`,
 				return fmt.Errorf("invalid --type %q: must be String, StringList, or SecureString", opts.paramType)
 			}
 
+			if opts.kmsKeyID != "" && opts.paramType != "SecureString" {
+				return fmt.Errorf("--kms-key-id requires --type SecureString")
+			}
+
 			if opts.overwrite && !opts.yes {
 				confirmed, err := confirmAction(cmd, fmt.Sprintf("Overwrite existing parameter %s?", args[0]))
 				if err != nil {
@@ -155,7 +163,7 @@ skip the prompt (e.g. in scripts or CI).`,
 				}
 			}
 
-			result, err := ssmlib.PutParameter(cmd.Context(), a.ParamClient, args[0], args[1], opts.paramType, opts.overwrite)
+			result, err := ssmlib.PutParameter(cmd.Context(), a.ParamClient, args[0], args[1], opts.paramType, opts.kmsKeyID, opts.overwrite)
 			if err != nil {
 				return fmt.Errorf("put parameter: %w", err)
 			}
@@ -174,6 +182,7 @@ skip the prompt (e.g. in scripts or CI).`,
 	cmd.Flags().StringVar(&opts.paramType, "type", "String", "Parameter type: String, StringList, or SecureString")
 	cmd.Flags().BoolVar(&opts.overwrite, "overwrite", false, "Overwrite the parameter if it already exists")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip the overwrite confirmation prompt")
+	cmd.Flags().StringVar(&opts.kmsKeyID, "kms-key-id", "", "KMS key ID or alias to encrypt a SecureString with, instead of the account default key")
 
 	return cmd
 }

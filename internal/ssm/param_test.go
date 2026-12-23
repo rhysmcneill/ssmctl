@@ -230,11 +230,14 @@ func TestPutParameter_Success(t *testing.T) {
 			if !aws.ToBool(in.Overwrite) {
 				t.Error("expected Overwrite to be true")
 			}
+			if in.KeyId != nil {
+				t.Errorf("unexpected KeyId: %s", aws.ToString(in.KeyId))
+			}
 			return &awsssm.PutParameterOutput{Version: 4, Tier: types.ParameterTierStandard}, nil
 		},
 	}
 
-	result, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "newvalue", "SecureString", true)
+	result, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "newvalue", "SecureString", "", true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -246,6 +249,21 @@ func TestPutParameter_Success(t *testing.T) {
 	}
 }
 
+func TestPutParameter_CustomKMSKeyID(t *testing.T) {
+	client := &mockParamAPI{
+		putParameter: func(_ context.Context, in *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {
+			if aws.ToString(in.KeyId) != "alias/myapp" {
+				t.Errorf("KeyId = %q, want %q", aws.ToString(in.KeyId), "alias/myapp")
+			}
+			return &awsssm.PutParameterOutput{Version: 1, Tier: types.ParameterTierStandard}, nil
+		},
+	}
+
+	if _, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "value", "SecureString", "alias/myapp", false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestPutParameter_AlreadyExists_FriendlyError(t *testing.T) {
 	client := &mockParamAPI{
 		putParameter: func(_ context.Context, _ *awsssm.PutParameterInput, _ ...func(*awsssm.Options)) (*awsssm.PutParameterOutput, error) {
@@ -253,7 +271,7 @@ func TestPutParameter_AlreadyExists_FriendlyError(t *testing.T) {
 		},
 	}
 
-	_, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "value", "String", false)
+	_, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "value", "String", "", false)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -269,7 +287,7 @@ func TestPutParameter_OtherAPIError(t *testing.T) {
 		},
 	}
 
-	_, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "value", "String", false)
+	_, err := PutParameter(context.Background(), client, "/myapp/prod/DB_PASSWORD", "value", "String", "", false)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

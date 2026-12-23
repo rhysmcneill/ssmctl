@@ -195,6 +195,28 @@ To restrict access to a specific path prefix (e.g. `/myapp/prod/`):
 }
 ```
 
+### Using a customer-managed KMS key for SecureString parameters
+
+By default, `param put --type SecureString` encrypts with the account's default `alias/aws/ssm` key. Pass `--kms-key-id` to use a customer-managed key instead:
+
+```
+ssmctl param put /myapp/prod/DB_PASSWORD "secret" --type SecureString --kms-key-id alias/myapp
+```
+
+The IAM identity running `ssmctl` needs `kms:Encrypt` (for `put`) and `kms:Decrypt` (for `get`/`list`, since SecureString values are decrypted automatically) on that key, in addition to the Parameter Store permissions above. Add this to the key's key policy or a separate IAM statement scoped to the key's ARN:
+
+```json
+{
+  "Sid": "SSMCtlParameterStoreKMS",
+  "Effect": "Allow",
+  "Action": [
+    "kms:Encrypt",
+    "kms:Decrypt"
+  ],
+  "Resource": "arn:aws:kms:eu-west-1:123456789012:key/<key-id>"
+}
+```
+
 ---
 
 ## Restricting access by target

@@ -8,7 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsec2 "github.com/aws/aws-sdk-go-v2/service/ec2"
+	awsssm "github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"github.com/rhysmcneill/ssmctl/internal/app"
 	"github.com/rhysmcneill/ssmctl/internal/config"
@@ -54,5 +56,35 @@ func TestConnectCmd_ResolveTargetError(t *testing.T) {
 	err := executeConnectCmd(context.Background(), a, []string{"connect", "my-server"})
 	if err == nil {
 		t.Fatal("expected error from EC2 lookup, got nil")
+	}
+}
+
+// startSessionRecorder captures the StartSession input, then fails so the
+// command returns before launching session-manager-plugin.
+type startSessionRecorder struct {
+	mockSSMCmdClient
+	input *awsssm.StartSessionInput
+}
+
+var errStartSession = errors.New("stop before plugin")
+
+func (c *startSessionRecorder) StartSession(_ context.Context, in *awsssm.StartSessionInput, _ ...func(*awsssm.Options)) (*awsssm.StartSessionOutput, error) {
+	c.input = in
+	return nil, errStartSession
+}
+
+func TestConnectCmd_DocumentNameFlagPassedToAPI(t *testing.T) {
+	client := &startSessionRecorder{}
+	a := &app.App{
+		Config:    &config.Config{Region: "us-east-1", Timeout: 30 * time.Second},
+		SSMClient: client,
+	}
+
+	err := executeConnectCmd(context.Background(), a, []string{"connect", "i-0123456789abcdef0", "--document-name", "MySessionDocument"})
+	if !errors.Is(err, errStartSession) {
+		t.Fatalf("err = %v, want %v", err, errStartSession)
+	}
+	if got := aws.ToString(client.input.DocumentName); got != "MySessionDocument" {
+		t.Errorf("DocumentName = %q, want %q", got, "MySessionDocument")
 	}
 }

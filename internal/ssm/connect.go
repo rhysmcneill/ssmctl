@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 )
 
@@ -17,16 +18,19 @@ type ClientAPI interface {
 	StartSession(ctx context.Context, params *ssm.StartSessionInput, optFns ...func(*ssm.Options)) (*ssm.StartSessionOutput, error)
 }
 
-// StartSession starts an interactive SSM session with a target instance
-func StartSession(ctx context.Context, client ClientAPI, instanceID, region, profile string) error {
+// StartSession starts an interactive SSM session with a target instance.
+// An empty documentName uses the account's default session document.
+func StartSession(ctx context.Context, client ClientAPI, instanceID, documentName, region, profile string) error {
 	if region == "" {
 		return fmt.Errorf("could not determine AWS region: set --region, AWS_REGION, AWS_DEFAULT_REGION, or configure a default region in %s", awsConfigPath())
 	}
 
-	resp, err := client.StartSession(ctx, &ssm.StartSessionInput{
-		Target: &instanceID,
-	})
+	input := &ssm.StartSessionInput{Target: aws.String(instanceID)}
+	if documentName != "" {
+		input.DocumentName = aws.String(documentName)
+	}
 
+	resp, err := client.StartSession(ctx, input)
 	if err != nil {
 		return fmt.Errorf("failed to start session: %w", err)
 	}

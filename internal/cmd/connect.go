@@ -13,7 +13,9 @@ import (
 )
 
 func connectCmd() *cobra.Command {
-	return &cobra.Command{
+	var documentName string
+
+	cmd := &cobra.Command{
 		Use:   "connect <target>",
 		Short: "Start an interactive SSM session with a target instance",
 		Args:  cobra.ExactArgs(1),
@@ -27,7 +29,11 @@ func connectCmd() *cobra.Command {
 				return fmt.Errorf("resolve target: %w", err)
 			}
 
-			return ssmlib.StartSession(cmd.Context(), a.SSMClient, instanceID, a.Config.Region, a.Config.Profile)
+			return ssmlib.StartSession(cmd.Context(), a.SSMClient, instanceID, documentName, a.Config.Region, a.Config.Profile)
 		},
 	}
+
+	cmd.Flags().StringVar(&documentName, "document-name", "", "SSM Session document to use instead of the account default")
+
+	return cmd
 }

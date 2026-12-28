@@ -74,7 +74,18 @@ No SSH keys. No open security group rules. The session runs entirely over the SS
 ```bash
 ssmctl connect web-1
 ssmctl connect i-0123456789abcdef0
+
+# Use a custom Session document instead of the account default
+ssmctl connect web-1 --document-name MySessionDocument
 ```
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--document-name` | account default | SSM Session document to start the session with |
+
+The document must be a Session document (`aws ssm list-documents --filters Key=DocumentType,Values=Session`), and your IAM policy must allow `ssm:StartSession` on it.
 
 ### Required IAM permissions
 

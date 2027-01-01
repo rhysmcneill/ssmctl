@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0](https://github.com/rhysmcneill/ssmctl/compare/v2.6.0...v2.7.0) (2027-01-01)
+
+
+### Features
+
+* **connect:** add --document-name for session documents ([#334](https://github.com/rhysmcneill/ssmctl/issues/334)) ([e0e181d](https://github.com/rhysmcneill/ssmctl/commit/e0e181dabcd3142b74b3a4485728945a105dcc4e))
+
 ## [2.6.0](https://github.com/rhysmcneill/ssmctl/compare/v2.5.1...v2.6.0) (2026-12-23)
 
 
